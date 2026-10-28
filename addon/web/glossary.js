@@ -32,16 +32,6 @@
     return i;
   }
 
-  function skipped(el, root) {
-    for (; el && el !== root; el = el.parentNode) {
-      if (el.nodeType !== 1) continue;
-      if (SKIP_TAGS[el.tagName.toUpperCase()]) return true;
-      if (el.isContentEditable || el.classList.contains("hg-term") || el.id === "hg-tip") return true;
-      if (el.getAttribute("data-hg-skip") !== null) return true;
-    }
-    return false;
-  }
-
   function matchesIn(text) {
     var toks = [], m;
     WORD.lastIndex = 0;
@@ -72,33 +62,72 @@
     if (isQuestion && OPTS.question === false) return;
     marking = true;
     try {
+      // Only text that is actually on screen. The AnKing template keeps a hidden copy of
+      // the card text (and a hidden tag list); marking "first occurrence only" would
+      // otherwise spend each term on the invisible copy.
+      var shown = function (el) { return el.getClientRects().length > 0; };
       var seen = {};
-      root.querySelectorAll(".hg-term").forEach(function (el) { seen[el.getAttribute("data-hg")] = 1; });
-      var walker = document.createTreeWalker(root, NodeFilter.SHOW_TEXT, null);
-      var nodes = [], t;
+      root.querySelectorAll(".hg-term").forEach(function (el) { if (shown(el)) seen[el.getAttribute("data-hg")] = 1; });
+
+      // Collect visible text in runs that read as one line of prose: a run ends at a block
+      // boundary, a <br>, or anything skipped. Within a run, matching ignores inline tags,
+      // so "<b>Vitamin </b><span class=cloze>A</span>" still finds "Vitamin A".
+      var blockCache = new Map();
+      var blockOf = function (el) {
+        for (; el && el !== root; el = el.parentNode) {
+          var b = blockCache.get(el);
+          if (b === undefined) { b = !/^inline/.test(getComputedStyle(el).display); blockCache.set(el, b); }
+          if (b) return el;
+        }
+        return root;
+      };
+      var runs = [], cur = [], curBlock = null;
+      var flush = function () { if (cur.length) runs.push(cur); cur = []; curBlock = null; };
+      var walker = document.createTreeWalker(root, NodeFilter.SHOW_TEXT | NodeFilter.SHOW_ELEMENT, {
+        acceptNode: function (n) {
+          if (n.nodeType === 3) return NodeFilter.FILTER_ACCEPT;
+          if (SKIP_TAGS[n.tagName.toUpperCase()] || n.isContentEditable || n.classList.contains("hg-term") ||
+              n.id === "hg-tip" || n.hasAttribute("data-hg-skip") || !shown(n)) { flush(); return NodeFilter.FILTER_REJECT; }
+          if (n.tagName === "BR") flush();
+          return NodeFilter.FILTER_SKIP;  // descend into it, but only text nodes come back
+        },
+      });
+      var t;
       while ((t = walker.nextNode())) {
-        if (t.nodeValue.length > 2 && /[A-Za-z]/.test(t.nodeValue) && !skipped(t.parentNode, root)) nodes.push(t);
+        var blk = blockOf(t.parentNode);
+        if (blk !== curBlock) { flush(); curBlock = blk; }
+        cur.push(t);
       }
-      nodes.forEach(function (node) {
-        var text = node.nodeValue;
+      flush();
+
+      runs.forEach(function (run) {
+        var text = "", starts = [];
+        run.forEach(function (node) { starts.push(text.length); text += node.nodeValue; });
+        if (!/[A-Za-z]{3}/.test(text)) return;
         var hits = matchesIn(text).filter(function (h) {
           if (!OPTS.everyOccurrence && seen[h.i]) return false;
           seen[h.i] = 1;
           return true;
         });
         if (!hits.length) return;
-        var frag = document.createDocumentFragment(), pos = 0;
-        hits.forEach(function (h) {
-          if (h.s > pos) frag.appendChild(document.createTextNode(text.slice(pos, h.s)));
-          var sp = document.createElement("span");
-          sp.className = "hg-term";
-          sp.setAttribute("data-hg", h.i);
-          sp.textContent = text.slice(h.s, h.e);
-          frag.appendChild(sp);
-          pos = h.e;
+        run.forEach(function (node, k) {
+          var ns = starts[k], val = node.nodeValue, ne = ns + val.length;
+          var parts = hits.filter(function (h) { return h.s < ne && h.e > ns; });
+          if (!parts.length) return;
+          var frag = document.createDocumentFragment(), pos = 0;
+          parts.forEach(function (h) {
+            var a = Math.max(h.s, ns) - ns, b = Math.min(h.e, ne) - ns;
+            if (a > pos) frag.appendChild(document.createTextNode(val.slice(pos, a)));
+            var sp = document.createElement("span");
+            sp.className = "hg-term";
+            sp.setAttribute("data-hg", h.i);
+            sp.textContent = val.slice(a, b);
+            frag.appendChild(sp);
+            pos = b;
+          });
+          if (pos < val.length) frag.appendChild(document.createTextNode(val.slice(pos)));
+          node.parentNode.replaceChild(frag, node);
         });
-        if (pos < text.length) frag.appendChild(document.createTextNode(text.slice(pos)));
-        node.parentNode.replaceChild(frag, node);
       });
     } finally {
       marking = false;
@@ -207,6 +236,8 @@
     } else if (pinned && !(tip && tip.contains(ev.target))) {
       hide(true);
     }
+    // A click can reveal hidden text (AnKing hint buttons, one-by-one); mark it once shown.
+    if (!el) setTimeout(schedule, 60);
   }, true);
   document.addEventListener("keydown", function (ev) { if (ev.key === "Escape") hide(true); });
   window.addEventListener("scroll", function () { hide(true); }, { capture: true, passive: true });

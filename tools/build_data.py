@@ -17,6 +17,8 @@ NEVER_ABBR = {
     "A", "I", "II", "III", "IV", "V", "VI", "VII", "VIII", "IX", "X", "OR", "NO", "US", "AND", "NOT",
     "AKA", "CC", "BY", "SA", "ND", "NC", "NZ", "ID", "IT", "AM", "PM", "MD", "DO", "PO", "ST", "PT",
     "CO", "HR", "OK", "VS", "IN", "ON", "AT", "AS", "BE", "TO", "UK", "USA", "IL",
+    # capitalised English words in question stems ("ALL of the following"), or two meanings
+    "ALL", "FIT", "GAP", "LAP", "NEG", "TEN", "SAD", "FAST", "PALS",
 }
 
 
@@ -27,6 +29,19 @@ NEVER_KEY = {
     "serotonin", "dehydrogenase", "dehydrogenases", "reductase", "reductases", "oxidase",
     "oxidases", "kinase", "kinases", "hormone", "hormones", "antibiotic", "antibiotics",
     "vitamin", "vitamins", "tumor", "tumors", "virus", "viruses", "infection", "infections",
+    # everyday words that some entry listed as a lowercase synonym
+    "net", "kit", "rank", "maps", "trap", "visa", "sad", "sam", "oat", "oats", "aug", "bac",
+    "bal", "des", "tic", "dat", "bends", "fluke", "snuff", "stye", "mite", "mites",
+    # words with a different, more common meaning on cards than the entry they point to
+    "soma",   # neuron cell body, not the drug carisoprodol
+    "rods",   # "gram-negative rods", not only rod photoreceptors
+    "pvc",    # premature ventricular contraction on cards, not polyvinyl chloride
+    # synonyms pointing at a related but different concept
+    "metamyelocyte", "metamyelocytes", "promyelocyte", "promyelocytes", "quadrantanopia",
+    "diphosphate", "phlegmon", "phonophobia", "anosognosia", "hydrops", "osteogenesis",
+    # everyday words
+    "allergy", "allergies", "nosebleed", "nosebleeds", "sleepwalking", "lockjaw",
+    "blinking", "flooding",
 }
 
 
@@ -58,10 +73,18 @@ def main():
             if idx is None:
                 idx = by_term[norm(r["term"])] = len(entries)
                 entries.append([r["term"], r["def"].strip(), []])
+            names = [r["term"]] + r.get("syn", [])
+            # A single word written mostly in capitals (NET, TRAP, IgA) is an abbreviation:
+            # match it case-sensitively, or it fires on everyday "net", "trap", "rank".
+            caps = [s for s in names if " " not in s.strip() and sum(c.isupper() for c in s) >= 2]
+            ab += [s for s in caps if s not in ab and s not in NEVER_ABBR]
             entries[idx][2] += [a for a in ab if a not in entries[idx][2]]
-            for s in [r["term"]] + r.get("syn", []):
+            ab_lower = {a.lower() for a in ab}
+            for s in names:
                 k = norm(s)
                 if len(k) < 3 or k.isdigit() or k in NEVER_KEY:
+                    continue
+                if " " not in k and (s in caps or k in ab_lower):
                     continue
                 if k in keys and keys[k] != idx:
                     conflicts += 1
