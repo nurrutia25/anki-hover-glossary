@@ -76,3 +76,13 @@ body.ba-editing .hg-term { border-bottom: 0; background: none; cursor: text; }
   -webkit-user-select: none;
 }
 #hg-define:hover { filter: brightness(1.08); }
+
+/* A term inside already-underlined text: the dotted line would vanish into it, so tint. */
+.hg-term.hg-on-underline {
+  border-bottom: 0;
+  background: color-mix(in srgb, var(--hg-accent) 22%, transparent);
+  border-radius: 3px;
+  box-shadow: 0 0 0 1px color-mix(in srgb, var(--hg-accent) 35%, transparent);
+}
+.hg-term.hg-on-underline:hover { background: color-mix(in srgb, var(--hg-accent) 34%, transparent); }
+body.ba-editing .hg-term.hg-on-underline { background: none; box-shadow: none; }

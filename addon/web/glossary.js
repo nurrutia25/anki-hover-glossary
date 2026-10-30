@@ -70,6 +70,19 @@
       // the card text (and a hidden tag list); marking "first occurrence only" would
       // otherwise spend each term on the invisible copy.
       var shown = function (el) { return el.getClientRects().length > 0; };
+      // Text that is already underlined (<u>, AnKing titles) hides the dotted mark; those
+      // terms get a tint instead. text-decoration doesn't inherit, so walk up to #qa.
+      var ulCache = new Map();
+      var underlined = function (el) {
+        for (var path = []; el && el !== root; el = el.parentNode) {
+          var u = ulCache.get(el);
+          if (u !== undefined) { path.forEach(function (p) { ulCache.set(p, u); }); return u; }
+          path.push(el);
+          if (/underline/.test(getComputedStyle(el).textDecorationLine)) { path.forEach(function (p) { ulCache.set(p, true); }); return true; }
+        }
+        path.forEach(function (p) { ulCache.set(p, false); });
+        return false;
+      };
       var seenBy = new Map();
       var seenFor = function (node) {
         var el = node.nodeType === 1 ? node : node.parentNode;
@@ -132,7 +145,7 @@
             var a = Math.max(h.s, ns) - ns, b = Math.min(h.e, ne) - ns;
             if (a > pos) frag.appendChild(document.createTextNode(val.slice(pos, a)));
             var sp = document.createElement("span");
-            sp.className = "hg-term";
+            sp.className = underlined(node.parentNode) ? "hg-term hg-on-underline" : "hg-term";
             sp.setAttribute("data-hg", h.i);
             sp.textContent = val.slice(a, b);
             frag.appendChild(sp);
