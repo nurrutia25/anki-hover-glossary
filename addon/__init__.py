@@ -5,18 +5,20 @@ drawn, so note fields are never changed (safe with AnkiHub/AnKing updates,
 AnkiCollab, and Onigiri's edit-in-reviewer, which the script steps out of).
 
 Data: web/glossary_data.js (built by tools/build_data.py) plus the user's own
-edits in user_files/overrides.json, which survive add-on updates.
+edits in user_files/overrides.json and their own terms (highlight text → Define)
+in user_files/custom.json, both of which survive add-on updates.
 """
 
 import json
 import os
 
 from aqt import gui_hooks, mw
-from aqt.qt import QAction, QDialog, QDialogButtonBox, QLabel, QPlainTextEdit, QVBoxLayout
+from aqt.qt import QAction, QDialog, QDialogButtonBox, QLabel, QLineEdit, QPlainTextEdit, QVBoxLayout
 
 ADDON_DIR = os.path.dirname(__file__)
 ADDON_PKG = mw.addonManager.addonFromModule(__name__)
 OVERRIDES = os.path.join(ADDON_DIR, "user_files", "overrides.json")
+CUSTOM = os.path.join(ADDON_DIR, "user_files", "custom.json")
 
 mw.addonManager.setWebExports(__name__, r"web/.*\.(js|css)")
 
@@ -25,17 +27,17 @@ def _config():
     return mw.addonManager.getConfig(__name__) or {}
 
 
-def _load_overrides():
+def _load_json(path):
     try:
-        with open(OVERRIDES, encoding="utf-8") as f:
+        with open(path, encoding="utf-8") as f:
             return json.load(f)
     except (OSError, ValueError):
         return {}
 
 
-def _save_overrides(data):
-    os.makedirs(os.path.dirname(OVERRIDES), exist_ok=True)
-    with open(OVERRIDES, "w", encoding="utf-8") as f:
+def _save_json(path, data):
+    os.makedirs(os.path.dirname(path), exist_ok=True)
+    with open(path, "w", encoding="utf-8") as f:
         json.dump(data, f, ensure_ascii=False, indent=1)
 
 
@@ -62,7 +64,9 @@ def on_webview_will_set_content(web_content, context):
         "question": cfg.get("showOnQuestion", True),
         "everyOccurrence": cfg.get("markEveryOccurrence", False),
         "hoverDelayMs": cfg.get("hoverDelayMs", 120),
-        "overrides": _load_overrides(),
+        "selectToDefine": cfg.get("selectToDefine", True),
+        "overrides": _load_json(OVERRIDES),
+        "custom": _load_json(CUSTOM),
     }
     web_content.css.append(f"{base}/glossary.css")
     web_content.head += f"<script>window.HG_OPTS = {json.dumps(opts)};</script>"
@@ -85,21 +89,53 @@ def _edit_definition(web, key, title, current):
     if not dlg.exec():
         return
     text = box.toPlainText().strip()
-    data = _load_overrides()
+    data = _load_json(OVERRIDES)
     if text:
         data[key] = text
     else:
         data.pop(key, None)
-    _save_overrides(data)
+    _save_json(OVERRIDES, data)
     web.eval(f"window.HG && HG.setOverride({json.dumps(key)}, {json.dumps(text or None)});")
 
 
+def _edit_custom(web, term, current):
+    dlg = QDialog(mw)
+    dlg.setWindowTitle("Your definition" if current else "Define a term")
+    lay = QVBoxLayout(dlg)
+    lay.addWidget(QLabel("Term (underlined wherever it appears on your cards):"))
+    term_box = QLineEdit(term)
+    lay.addWidget(term_box)
+    lay.addWidget(QLabel("Definition" + (" (leave empty to delete this term):" if current else ":")))
+    box = QPlainTextEdit(current)
+    box.setMinimumSize(460, 140)
+    lay.addWidget(box)
+    btns = QDialogButtonBox(QDialogButtonBox.StandardButton.Save | QDialogButtonBox.StandardButton.Cancel)
+    btns.accepted.connect(dlg.accept)
+    btns.rejected.connect(dlg.reject)
+    lay.addWidget(btns)
+    box.setFocus()
+    if not dlg.exec():
+        return
+    new_term = " ".join(term_box.text().split()) or term
+    text = box.toPlainText().strip()
+    data = _load_json(CUSTOM)
+    data.pop(term, None)
+    if text:
+        data[new_term] = text
+    _save_json(CUSTOM, data)
+    web.eval(f"window.HG && HG.setCustom({json.dumps(new_term)}, {json.dumps(text or None)}, {json.dumps(term)});")
+
+
 def on_js_message(handled, message, context):
-    if not isinstance(message, str) or not message.startswith("hg:edit:"):
+    if not isinstance(message, str) or not message.startswith(("hg:edit:", "hg:custom:")):
         return handled
-    payload = json.loads(message[len("hg:edit:"):])
+    kind, _, raw = message[3:].partition(":")
+    payload = json.loads(raw)
     web = getattr(context, "web", None) or getattr(context, "_web", None) or mw.reviewer.web
-    _edit_definition(web, payload["key"], payload["title"], payload.get("def", ""))
+    if kind == "edit":
+        _edit_definition(web, payload["key"], payload["title"], payload.get("def", ""))
+    else:
+        _edit_custom(web, payload["term"], payload.get("def", ""))
     return (True, None)
 
 

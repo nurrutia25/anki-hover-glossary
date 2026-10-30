@@ -14,7 +14,8 @@ import zipfile
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 SRC = os.path.join(ROOT, "addon")
 SKIP_DIRS = {"__pycache__"}
-SKIP_FILES = {".DS_Store", "meta.json", os.path.join("user_files", "overrides.json")}
+SKIP_FILES = {".DS_Store", "meta.json", os.path.join("user_files", "overrides.json"),
+              os.path.join("user_files", "custom.json")}
 
 subprocess.run([sys.executable, os.path.join(ROOT, "tools", "build_data.py"),
                 *sorted(glob.glob(os.path.join(ROOT, "data", "defs", "batch_*.jsonl"))),

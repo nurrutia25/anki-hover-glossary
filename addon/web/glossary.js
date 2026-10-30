@@ -15,6 +15,10 @@
   var SKIP_TAGS = { SCRIPT: 1, STYLE: 1, A: 1, BUTTON: 1, TEXTAREA: 1, INPUT: 1, SELECT: 1,
                     CODE: 1, PRE: 1, SVG: 1, CANVAS: 1, AUDIO: 1, VIDEO: 1, RUBY: 1 };
   var WORD = /[A-Za-z0-9]+(?:['’\-][A-Za-z0-9]+)*/g;
+  // Extra, Mnemonic and hint sections each count as their own card for "first occurrence
+  // only": a term defined in the main text is marked again where it shows up in the Extra.
+  var SECTION = "#extra, .extra, #extra-c, #mnemonic, .mnemonic, [id*='mnemonic' i], [class*='mnemonic' i], " +
+                ".hints, .hint-content, div.hint, [data-ba-field]";
   var tip, tipFor, showTimer, hideTimer, pinned = false, marking = false;
 
   function lookupPhrase(p) {
@@ -66,8 +70,16 @@
       // the card text (and a hidden tag list); marking "first occurrence only" would
       // otherwise spend each term on the invisible copy.
       var shown = function (el) { return el.getClientRects().length > 0; };
-      var seen = {};
-      root.querySelectorAll(".hg-term").forEach(function (el) { if (shown(el)) seen[el.getAttribute("data-hg")] = 1; });
+      var seenBy = new Map();
+      var seenFor = function (node) {
+        var el = node.nodeType === 1 ? node : node.parentNode;
+        var sec = (el.closest && el.closest(SECTION)) || root;
+        if (!root.contains(sec)) sec = root;
+        var s = seenBy.get(sec);
+        if (!s) { s = {}; seenBy.set(sec, s); }
+        return s;
+      };
+      root.querySelectorAll(".hg-term").forEach(function (el) { if (shown(el)) seenFor(el)[el.getAttribute("data-hg")] = 1; });
 
       // Collect visible text in runs that read as one line of prose: a run ends at a block
       // boundary, a <br>, or anything skipped. Within a run, matching ignores inline tags,
@@ -104,6 +116,7 @@
         var text = "", starts = [];
         run.forEach(function (node) { starts.push(text.length); text += node.nodeValue; });
         if (!/[A-Za-z]{3}/.test(text)) return;
+        var seen = seenFor(run[0]);
         var hits = matchesIn(text).filter(function (h) {
           if (!OPTS.everyOccurrence && seen[h.i]) return false;
           seen[h.i] = 1;
@@ -134,11 +147,11 @@
     }
   }
 
-  function unmarkAll() {
+  function unmarkAll(within) {
     marking = true;
     try {
       hide(true);
-      document.querySelectorAll(".hg-term").forEach(function (sp) {
+      (within || document).querySelectorAll(".hg-term").forEach(function (sp) {
         var p = sp.parentNode;
         p.replaceChild(document.createTextNode(sp.textContent), sp);
         p.normalize();
@@ -151,8 +164,83 @@
   function entry(i) {
     var e = DATA.e[i];
     var key = e[0];
+    if (e[3]) return { key: key, title: e[0], def: e[1], abbr: [], custom: true };
     return { key: key, title: e[0], def: overrides[key] || e[1], abbr: e[2] || [], edited: !!overrides[key] };
   }
+
+  // The user's own terms (highlight → Define), saved in user_files/custom.json. A term
+  // with capitals and no lowercase ("RRR") matches case-sensitively like an abbreviation.
+  var customIdx = {};
+  function keyOf(term) {
+    var toks = term.match(WORD) || [];
+    if (!toks.length) return null;
+    if (toks.length === 1 && /[A-Z]/.test(toks[0]) && !/[a-z]/.test(toks[0])) return { map: "a", k: toks[0] };
+    return { map: "k", k: toks.join(" ").toLowerCase().replace(/’/g, "'"), n: toks.length };
+  }
+  function setCustom(term, def) {
+    var key = keyOf(term);
+    if (!key) return;
+    var i = customIdx[term];
+    if (!def) {
+      if (i !== undefined && DATA[key.map][key.k] === i) delete DATA[key.map][key.k];
+      delete customIdx[term];
+      return;
+    }
+    if (i === undefined) { i = DATA.e.length; DATA.e.push([term, def, [], 1]); customIdx[term] = i; }
+    else DATA.e[i][1] = def;
+    DATA[key.map][key.k] = i;
+    if (key.n > DATA.n) DATA.n = key.n;
+  }
+  Object.keys(OPTS.custom || {}).forEach(function (t) { setCustom(t, OPTS.custom[t]); });
+
+  // Highlight text on the card to get a "Define" button for it.
+  var defineBtn, defineText;
+  function hideDefine() { if (defineBtn) defineBtn.style.display = "none"; defineText = null; }
+  function offerDefine() {
+    var sel = window.getSelection();
+    var raw = sel && sel.rangeCount ? sel.toString() : "";
+    var text = raw.replace(/^[^A-Za-z0-9]+|[^A-Za-z0-9)]+$/g, "").replace(/\s+/g, " ");
+    var qa = document.getElementById("qa");
+    var node = sel && sel.anchorNode;
+    var el = node && (node.nodeType === 1 ? node : node.parentNode);
+    if (OPTS.selectToDefine === false || OPTS.enabled === false || !qa || !el || !qa.contains(el) ||
+        el.isContentEditable || document.body.classList.contains("ba-editing") ||
+        text.length < 2 || text.length > 80 || /\n/.test(raw.trim()) || !/[A-Za-z]/.test(text)) { hideDefine(); return; }
+    if (!defineBtn) {
+      defineBtn = document.createElement("div");
+      defineBtn.id = "hg-define";
+      defineBtn.textContent = "Define";
+      defineBtn.addEventListener("mousedown", function (ev) { ev.preventDefault(); ev.stopPropagation(); }, true);
+      document.body.appendChild(defineBtn);
+    }
+    defineText = text;
+    var r = sel.getRangeAt(0).getBoundingClientRect();
+    defineBtn.style.display = "block";
+    var left = Math.max(8, Math.min(r.left + r.width / 2 - defineBtn.offsetWidth / 2, window.innerWidth - defineBtn.offsetWidth - 8));
+    var top = r.bottom + 6;
+    if (top + defineBtn.offsetHeight > window.innerHeight - 8) top = r.top - defineBtn.offsetHeight - 6;
+    defineBtn.style.left = left + "px";
+    defineBtn.style.top = top + "px";
+    var got = defineBtn.getBoundingClientRect();
+    if (Math.abs(got.left - left) > 1 || Math.abs(got.top - top) > 1) {
+      defineBtn.style.left = left + (left - got.left) + "px";
+      defineBtn.style.top = top + (top - got.top) + "px";
+    }
+  }
+  function defineSelected() {
+    var text = defineText;
+    hideDefine();
+    if (!text) return;
+    var hits = matchesIn(text);
+    var e = hits.length === 1 && hits[0].s === 0 && hits[0].e === text.length ? entry(hits[0].i) : null;
+    var msg = e && !e.custom ? "hg:edit:" + JSON.stringify({ key: e.key, title: e.title, def: e.def })
+                             : "hg:custom:" + JSON.stringify({ term: e ? e.title : text, def: e ? e.def : "" });
+    try { pycmd(msg); } catch (_) {}
+  }
+  document.addEventListener("mouseup", function (ev) {
+    if (defineBtn && defineBtn.contains(ev.target)) return;
+    setTimeout(offerDefine, 10);
+  });
 
   function esc(s) {
     return String(s).replace(/[&<>"]/g, function (c) { return { "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" }[c]; });
@@ -170,7 +258,9 @@
       var a = ev.target.closest("[data-hg-edit]");
       if (!a || !tipFor) return;
       var e = entry(+tipFor.getAttribute("data-hg"));
-      try { pycmd("hg:edit:" + JSON.stringify({ key: e.key, title: e.title, def: e.def })); } catch (_) {}
+      var msg = e.custom ? "hg:custom:" + JSON.stringify({ term: e.title, def: e.def })
+                         : "hg:edit:" + JSON.stringify({ key: e.key, title: e.title, def: e.def });
+      try { pycmd(msg); } catch (_) {}
     });
     document.body.appendChild(tip);
     return tip;
@@ -189,7 +279,7 @@
       '<div class="hg-def">' + esc(e.def) + "</div>" +
       '<div class="hg-foot">' +
       (abbr.length ? '<span class="hg-abbr">' + esc(abbr.join(", ")) + "</span>" : "<span></span>") +
-      '<span class="hg-edit" data-hg-edit>' + (e.edited ? "edited · " : "") + "edit</span></div>";
+      '<span class="hg-edit" data-hg-edit>' + (e.custom ? "your term · " : e.edited ? "edited · " : "") + "edit</span></div>";
     t.style.display = "block";
     var r = el.getBoundingClientRect(), tw = t.offsetWidth, th = t.offsetHeight;
     var left = Math.max(8, Math.min(r.left + r.width / 2 - tw / 2, window.innerWidth - tw - 8));
@@ -227,6 +317,7 @@
   });
   // Capture phase so a term click never reaches #qa's click-to-reveal handler.
   document.addEventListener("click", function (ev) {
+    if (defineBtn && defineBtn.contains(ev.target)) { ev.stopPropagation(); ev.preventDefault(); defineSelected(); return; }
     var el = ev.target.closest && ev.target.closest(".hg-term");
     if (el) {
       ev.stopPropagation();
@@ -239,8 +330,18 @@
     // A click can reveal hidden text (AnKing hint buttons, one-by-one); mark it once shown.
     if (!el) setTimeout(schedule, 60);
   }, true);
-  document.addEventListener("keydown", function (ev) { if (ev.key === "Escape") hide(true); });
-  window.addEventListener("scroll", function () { hide(true); }, { capture: true, passive: true });
+  document.addEventListener("keydown", function (ev) {
+    if (ev.key === "Escape") hide(true);
+    // Hint shortcuts (AnKing H / ' , MEDD [H] N ,) reveal Extra and Mnemonic sections.
+    else setTimeout(schedule, 60);
+  });
+  // Edit Field During Review saves the field's innerHTML on blur: strip marks from a
+  // field as soon as it becomes editable and gets focus, so they never reach the note.
+  document.addEventListener("focusin", function (ev) {
+    var el = ev.target;
+    if (el && el.isContentEditable && el.querySelector && el.querySelector(".hg-term")) unmarkAll(el);
+  }, true);
+  window.addEventListener("scroll", function () { hide(true); hideDefine(); }, { capture: true, passive: true });
 
   // Re-mark whenever #qa is redrawn (new card, answer shown, Onigiri re-render).
   var pending;
@@ -266,11 +367,18 @@
     if (text === lastText && qa.querySelector(".hg-term")) return;
     lastText = text;
     hide(true);
+    hideDefine();
     schedule();
   }).observe(document.body, { childList: true, subtree: true });
   new MutationObserver(function () {
     if (document.body.classList.contains("ba-editing")) unmarkAll(); else schedule();
   }).observe(document.body, { attributes: true, attributeFilter: ["class"] });
+  // A section shown by a template script (style/class/hidden flip) gets marked once visible.
+  new MutationObserver(function (recs) {
+    if (marking) return;
+    var qa = document.getElementById("qa");
+    if (qa && recs.some(function (r) { return r.target !== qa && qa.contains(r.target) && !r.target.classList.contains("hg-term"); })) schedule();
+  }).observe(document.body, { attributes: true, subtree: true, attributeFilter: ["style", "class", "hidden", "open"] });
   schedule();
   }
   if (typeof onShownHook !== "undefined" && onShownHook.push) onShownHook.push(schedule);
@@ -287,6 +395,13 @@
     setOverride: function (key, text) {
       if (text) overrides[key] = text; else delete overrides[key];
       if (tipFor) show(tipFor);
+    },
+    // Add, change, rename (old → term) or delete (def null) one of the user's own terms.
+    setCustom: function (term, def, old) {
+      if (old && old !== term) setCustom(old, null);
+      setCustom(term, def);
+      unmarkAll();
+      markAll();
     },
     _match: matchesIn,
   };

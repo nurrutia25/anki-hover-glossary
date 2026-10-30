@@ -2,5 +2,6 @@
   "enabled": true,
   "showOnQuestion": true,
   "markEveryOccurrence": false,
-  "hoverDelayMs": 120
+  "hoverDelayMs": 120,
+  "selectToDefine": true
 }
