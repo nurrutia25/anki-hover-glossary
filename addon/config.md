@@ -8,4 +8,4 @@
 
 Click a term to pin its pop-up, and click elsewhere or press Esc to close it. Use **edit** in a pop-up to reword a definition. Your edits are saved in this add-on's `user_files` folder and survive updates.
 
-Highlight a word or phrase on a card and click **Define** to add your own term. It gets underlined on every card from then on; use **edit** in its pop-up to change or delete it. Your terms are saved in `user_files/custom.json`.
+Highlight a term the glossary already knows (say, a later mention that isn't underlined) to see its definition. Highlight anything else and click **Define** to add your own term. It gets underlined on every card from then on; use **edit** in its pop-up to change or delete it. Your terms are saved in `user_files/custom.json`.

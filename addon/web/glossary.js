@@ -19,7 +19,7 @@
   // only": a term defined in the main text is marked again where it shows up in the Extra.
   var SECTION = "#extra, .extra, #extra-c, #mnemonic, .mnemonic, [id*='mnemonic' i], [class*='mnemonic' i], " +
                 ".hints, .hint-content, div.hint, [data-ba-field]";
-  var tip, tipFor, showTimer, hideTimer, pinned = false, marking = false;
+  var tip, tipFor, tipAt, showTimer, hideTimer, pinned = false, marking = false;
 
   function lookupPhrase(p) {
     var i = DATA.k[p];
@@ -216,9 +216,19 @@
     var qa = document.getElementById("qa");
     var node = sel && sel.anchorNode;
     var el = node && (node.nodeType === 1 ? node : node.parentNode);
-    if (OPTS.selectToDefine === false || OPTS.enabled === false || !qa || !el || !qa.contains(el) ||
+    if (OPTS.enabled === false || !qa || !el || !qa.contains(el) ||
         el.isContentEditable || document.body.classList.contains("ba-editing") ||
         text.length < 2 || text.length > 80 || /\n/.test(raw.trim()) || !/[A-Za-z]/.test(text)) { hideDefine(); return; }
+    // Already in the glossary (say a second occurrence, which isn't underlined): just
+    // show its definition there. The pop-up's own "edit" covers changing it.
+    var known = knownEntry(text);
+    if (known !== null) {
+      hideDefine();
+      var rr = sel.getRangeAt(0).getBoundingClientRect();
+      if (!(tipAt && tipAt.i === known && pinned)) { showAt(known, text, rr, null); pinned = true; }
+      return;
+    }
+    if (OPTS.selectToDefine === false) { hideDefine(); return; }
     if (!defineBtn) {
       defineBtn = document.createElement("div");
       defineBtn.id = "hg-define";
@@ -240,12 +250,16 @@
       defineBtn.style.top = top + (top - got.top) + "px";
     }
   }
+  function knownEntry(text) {
+    var hits = matchesIn(text);
+    return hits.length === 1 && hits[0].s === 0 && hits[0].e === text.length ? hits[0].i : null;
+  }
   function defineSelected() {
     var text = defineText;
     hideDefine();
     if (!text) return;
-    var hits = matchesIn(text);
-    var e = hits.length === 1 && hits[0].s === 0 && hits[0].e === text.length ? entry(hits[0].i) : null;
+    var i = knownEntry(text);
+    var e = i !== null ? entry(i) : null;
     var msg = e && !e.custom ? "hg:edit:" + JSON.stringify({ key: e.key, title: e.title, def: e.def })
                              : "hg:custom:" + JSON.stringify({ term: e ? e.title : text, def: e ? e.def : "" });
     try { pycmd(msg); } catch (_) {}
@@ -269,8 +283,8 @@
     tip.addEventListener("click", function (ev) {
       ev.stopPropagation();
       var a = ev.target.closest("[data-hg-edit]");
-      if (!a || !tipFor) return;
-      var e = entry(+tipFor.getAttribute("data-hg"));
+      if (!a || !tipAt) return;
+      var e = entry(tipAt.i);
       var msg = e.custom ? "hg:custom:" + JSON.stringify({ term: e.title, def: e.def })
                          : "hg:edit:" + JSON.stringify({ key: e.key, title: e.title, def: e.def });
       try { pycmd(msg); } catch (_) {}
@@ -280,10 +294,16 @@
   }
 
   function show(el) {
-    var e = entry(+el.getAttribute("data-hg"));
+    showAt(+el.getAttribute("data-hg"), el.textContent, el.getBoundingClientRect(), el);
+  }
+
+  // el is the marked term, or null for a highlighted (unmarked) occurrence at rect r.
+  function showAt(i, text, r, el) {
+    var e = entry(i);
     var t = ensureTip();
     tipFor = el;
-    var shown = el.textContent.trim();
+    tipAt = { i: i, text: text, r: r };
+    var shown = text.trim();
     var head = esc(e.title);
     if (shown.toLowerCase() !== e.title.toLowerCase() && e.abbr.indexOf(shown) !== -1) head = esc(shown) + " · " + head;
     var abbr = e.abbr.filter(function (a) { return a !== shown; });
@@ -294,7 +314,7 @@
       (abbr.length ? '<span class="hg-abbr">' + esc(abbr.join(", ")) + "</span>" : "<span></span>") +
       '<span class="hg-edit" data-hg-edit>' + (e.custom ? "your term · " : e.edited ? "edited · " : "") + "edit</span></div>";
     t.style.display = "block";
-    var r = el.getBoundingClientRect(), tw = t.offsetWidth, th = t.offsetHeight;
+    var tw = t.offsetWidth, th = t.offsetHeight;
     var left = Math.max(8, Math.min(r.left + r.width / 2 - tw / 2, window.innerWidth - tw - 8));
     var top = r.bottom + 6;
     if (top + th > window.innerHeight - 8 && r.top - th - 6 > 8) top = r.top - th - 6;
@@ -313,7 +333,7 @@
   function hide(now) {
     clearTimeout(showTimer);
     clearTimeout(hideTimer);
-    var go = function () { if (tip) { tip.classList.remove("hg-open"); tip.style.display = "none"; } pinned = false; tipFor = null; };
+    var go = function () { if (tip) { tip.classList.remove("hg-open"); tip.style.display = "none"; } pinned = false; tipFor = null; tipAt = null; };
     if (now === true) go(); else hideTimer = setTimeout(go, 160);
   }
 
@@ -407,7 +427,7 @@
     },
     setOverride: function (key, text) {
       if (text) overrides[key] = text; else delete overrides[key];
-      if (tipFor) show(tipFor);
+      if (tipFor) show(tipFor); else if (tipAt) showAt(tipAt.i, tipAt.text, tipAt.r, null);
     },
     // Add, change, rename (old → term) or delete (def null) one of the user's own terms.
     setCustom: function (term, def, old) {
