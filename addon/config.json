@@ -3,5 +3,6 @@
   "showOnQuestion": true,
   "markEveryOccurrence": false,
   "hoverDelayMs": 120,
-  "selectToDefine": true
+  "selectToDefine": true,
+  "autoLookup": true
 }

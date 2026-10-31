@@ -260,8 +260,12 @@
     if (!text) return;
     var i = knownEntry(text);
     var e = i !== null ? entry(i) : null;
+    // A new term carries the card's text so the lookup can tell PT (prothrombin time, next
+    // to INR) from PT (physical therapy).
+    var qa = document.getElementById("qa");
     var msg = e && !e.custom ? "hg:edit:" + JSON.stringify({ key: e.key, title: e.title, def: e.def })
-                             : "hg:custom:" + JSON.stringify({ term: e ? e.title : text, def: e ? e.def : "" });
+                             : "hg:custom:" + JSON.stringify({ term: e ? e.title : text, def: e ? e.def : "",
+                                                               ctx: e || !qa ? "" : (qa.innerText || "").slice(0, 4000) });
     try { pycmd(msg); } catch (_) {}
   }
   document.addEventListener("mouseup", function (ev) {

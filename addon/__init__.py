@@ -6,14 +6,21 @@ AnkiCollab, and Onigiri's edit-in-reviewer, which the script steps out of).
 
 Data: web/glossary_data.js (built by tools/build_data.py) plus the user's own
 edits in user_files/overrides.json and their own terms (highlight text → Define)
-in user_files/custom.json, both of which survive add-on updates.
+in user_files/custom.json, both of which survive add-on updates. Define on a new term
+looks it up online (lookup.py) and pre-fills the definition.
 """
 
+import html
 import json
 import os
+from urllib.parse import quote
 
 from aqt import gui_hooks, mw
-from aqt.qt import QAction, QDialog, QDialogButtonBox, QLabel, QLineEdit, QPlainTextEdit, QVBoxLayout
+from aqt.qt import (QAction, QComboBox, QDialog, QDialogButtonBox, QHBoxLayout, QLabel, QLineEdit,
+                    QPlainTextEdit, QPushButton, QVBoxLayout)
+from aqt.utils import openLink
+
+from . import lookup
 
 ADDON_DIR = os.path.dirname(__file__)
 ADDON_PKG = mw.addonManager.addonFromModule(__name__)
@@ -98,7 +105,72 @@ def _edit_definition(web, key, title, current):
     web.eval(f"window.HG && HG.setOverride({json.dumps(key)}, {json.dumps(text or None)});")
 
 
-def _edit_custom(web, term, current):
+_entries = None
+
+
+def _builtin_entries():
+    global _entries
+    if _entries is None:
+        try:
+            _entries = lookup.load_entries(os.path.join(ADDON_DIR, "web", "glossary_data.js"))
+        except (OSError, ValueError, IndexError):
+            _entries = []
+    return _entries
+
+
+def _add_lookup(dlg, lay, box, term, ctx):
+    """Look the term up in the background and fill the definition box with the best match.
+
+    The user can switch between sources or edit the text before saving."""
+    row = QHBoxLayout()
+    status = QLabel("Looking up definitions…")
+    status.setWordWrap(True)
+    status.setOpenExternalLinks(True)
+    row.addWidget(status, 1)
+    pick = QComboBox()
+    pick.setVisible(False)
+    row.addWidget(pick)
+    google = QPushButton("Search Google")
+    google.setAutoDefault(False)
+    google.clicked.connect(lambda: openLink("https://www.google.com/search?q=" + quote(f"{term} medical definition")))
+    row.addWidget(google)
+    lay.insertLayout(lay.indexOf(box), row)
+    state = {"open": True, "filled": "", "found": []}
+    dlg.finished.connect(lambda _: state.update(open=False))
+
+    def show(i):
+        if i < 0 or i >= len(state["found"]):
+            return
+        s = state["found"][i]
+        text = box.toPlainText().strip()
+        if not text or text == state["filled"]:  # never overwrite what the user typed
+            box.setPlainText(s["text"])
+            state["filled"] = s["text"]
+        link = f' · <a href="{html.escape(s["url"])}">open</a>' if s.get("url") else ""
+        status.setText(f"From {html.escape(s['source'])}: {html.escape(s['title'])}{link}. Edit before saving.")
+
+    def done(fut):
+        if not state["open"]:
+            return
+        try:
+            found = fut.result()
+        except Exception:
+            found = []
+        state["found"] = found
+        if not found:
+            status.setText("No definition found online. Write your own, or search Google.")
+            return
+        for s in found:
+            pick.addItem(f"{s['source']}: {s['title']}")
+        pick.setVisible(len(found) > 1)
+        pick.currentIndexChanged.connect(show)
+        show(0)
+
+    entries = _builtin_entries()
+    mw.taskman.run_in_background(lambda: lookup.lookup(term, ctx, entries), done)
+
+
+def _edit_custom(web, term, current, ctx=""):
     dlg = QDialog(mw)
     dlg.setWindowTitle("Your definition" if current else "Define a term")
     lay = QVBoxLayout(dlg)
@@ -109,6 +181,8 @@ def _edit_custom(web, term, current):
     box = QPlainTextEdit(current)
     box.setMinimumSize(460, 140)
     lay.addWidget(box)
+    if not current and _config().get("autoLookup", True):
+        _add_lookup(dlg, lay, box, term, ctx)
     btns = QDialogButtonBox(QDialogButtonBox.StandardButton.Save | QDialogButtonBox.StandardButton.Cancel)
     btns.accepted.connect(dlg.accept)
     btns.rejected.connect(dlg.reject)
@@ -135,7 +209,7 @@ def on_js_message(handled, message, context):
     if kind == "edit":
         _edit_definition(web, payload["key"], payload["title"], payload.get("def", ""))
     else:
-        _edit_custom(web, payload["term"], payload.get("def", ""))
+        _edit_custom(web, payload["term"], payload.get("def", ""), payload.get("ctx", ""))
     return (True, None)
 
 
