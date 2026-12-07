@@ -130,12 +130,17 @@ def _add_lookup(dlg, lay, box, term, ctx):
     pick = QComboBox()
     pick.setVisible(False)
     row.addWidget(pick)
-    google = QPushButton("Search Google")
+    claude = getattr(mw, "claude_explain", None)  # set by the Claude Explain add-on when it's installed
+    if claude:
+        status.setText("Asking Claude…")
+        google = QPushButton("Ask Claude again")
+    else:
+        google = QPushButton("Search Google")
+        google.clicked.connect(lambda: openLink("https://www.google.com/search?q=" + quote(f"{term} medical definition")))
     google.setAutoDefault(False)
-    google.clicked.connect(lambda: openLink("https://www.google.com/search?q=" + quote(f"{term} medical definition")))
     row.addWidget(google)
     lay.insertLayout(lay.indexOf(box), row)
-    state = {"open": True, "filled": "", "found": []}
+    state = {"open": True, "filled": "", "found": [], "claude": None, "online": None}
     dlg.finished.connect(lambda _: state.update(open=False))
 
     def show(i):
@@ -149,22 +154,56 @@ def _add_lookup(dlg, lay, box, term, ctx):
         link = f' · <a href="{html.escape(s["url"])}">open</a>' if s.get("url") else ""
         status.setText(f"From {html.escape(s['source'])}: {html.escape(s['title'])}{link}. Edit before saving.")
 
-    def done(fut):
-        if not state["open"]:
-            return
-        try:
-            found = fut.result()
-        except Exception:
-            found = []
+    def refresh():
+        """Claude's definition (when there is one) comes first; online sources follow."""
+        found = ([state["claude"]] if state["claude"] else []) + (state["online"] or [])
         state["found"] = found
-        if not found:
-            status.setText("No definition found online. Write your own, or search Google.")
-            return
+        try:
+            pick.currentIndexChanged.disconnect()
+        except (TypeError, RuntimeError):
+            pass
+        pick.clear()
         for s in found:
             pick.addItem(f"{s['source']}: {s['title']}")
         pick.setVisible(len(found) > 1)
         pick.currentIndexChanged.connect(show)
-        show(0)
+        if found:
+            show(0)
+
+    def done(fut):
+        if not state["open"]:
+            return
+        try:
+            state["online"] = fut.result()
+        except Exception:
+            state["online"] = []
+        if state["online"] or state["claude"]:
+            refresh()
+        elif not claude:
+            status.setText("No definition found online. Write your own, or search Google.")
+
+    def ask_claude():
+        google.setEnabled(False)
+        status.setText("Asking Claude…")
+
+        def got(text, err):
+            if not state["open"]:
+                return
+            google.setEnabled(True)
+            if text:
+                state["claude"] = {"source": "Claude", "title": term, "text": text}
+                refresh()
+            elif state["online"]:
+                refresh()
+                status.setText(f"Claude couldn't answer ({html.escape(err or 'no reply')}). Showing online sources.")
+            else:
+                status.setText(f"Claude couldn't answer ({html.escape(err or 'no reply')}). Write your own.")
+
+        claude.define(term, ctx, got)
+
+    if claude:
+        google.clicked.connect(ask_claude)
+        ask_claude()
 
     entries = _builtin_entries()
     mw.taskman.run_in_background(lambda: lookup.lookup(term, ctx, entries), done)
