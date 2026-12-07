@@ -1,7 +1,7 @@
 {
   "package": "hover_glossary",
   "name": "Hover Glossary",
-  "human_version": "1.3.0",
+  "human_version": "1.3.1",
   "min_point_version": 50,
   "homepage": "https://github.com/nurrutia25/anki-hover-glossary"
 }

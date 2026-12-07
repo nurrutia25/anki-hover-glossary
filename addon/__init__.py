@@ -131,6 +131,8 @@ def _add_lookup(dlg, lay, box, term, ctx):
     pick.setVisible(False)
     row.addWidget(pick)
     claude = getattr(mw, "claude_explain", None)  # set by the Claude Explain add-on when it's installed
+    if claude and not getattr(claude, "available", lambda: True)():
+        claude = None  # installed, but no API key: Claude can't answer in the background
     if claude:
         status.setText("Asking Claude…")
         google = QPushButton("Ask Claude again")
